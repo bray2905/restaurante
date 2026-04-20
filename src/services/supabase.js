@@ -183,7 +183,19 @@ export const pedidos = {
         .order('fecha_pedido', { ascending: false })
 
       if (error) throw error
-      return data
+      return (data || []).map((pedido) => ({
+        ...pedido,
+        // Normaliza para que el frontend lea siempre desde "items".
+        items: Array.isArray(pedido.detalle_pedidos)
+          ? pedido.detalle_pedidos.map((detalle) => ({
+            id: detalle.id,
+            descripcion: detalle.producto_nombre,
+            cantidad: detalle.cantidad,
+            precio: detalle.precio_unitario,
+            productoId: detalle.producto_id,
+          }))
+          : [],
+      }))
     } catch (error) {
       console.error('Error listando pedidos:', error)
       throw error
@@ -209,6 +221,7 @@ export const pedidos = {
       // Crear detalles del pedido
       const detalles = pedido.items.map(item => ({
         pedido_id: nuevoPedido.id,
+        producto_id: item.productoId,
         producto_nombre: item.descripcion,
         cantidad: item.cantidad,
         precio_unitario: item.precio
@@ -229,15 +242,18 @@ export const pedidos = {
 
   async actualizar(id, pedido) {
     try {
+      const payload = {
+        fecha_actualizacion: new Date().toISOString(),
+      }
+
+      if (pedido.cliente_nombre !== undefined) payload.cliente_nombre = pedido.cliente_nombre
+      if (pedido.mesa_id !== undefined) payload.mesa_id = pedido.mesa_id
+      if (pedido.total !== undefined) payload.total = pedido.total
+      if (pedido.estado !== undefined) payload.estado = pedido.estado
+
       const { data, error } = await supabase
         .from('pedidos')
-        .update({
-          cliente_nombre: pedido.cliente_nombre,
-          mesa_id: pedido.mesa_id,
-          total: pedido.total,
-          estado: pedido.estado,
-          fecha_actualizacion: new Date().toISOString()
-        })
+        .update(payload)
         .eq('id', id)
         .select()
         .single()
@@ -263,6 +279,42 @@ export const pedidos = {
       throw error
     }
   }
+}
+
+export const configuracion = {
+  async listar() {
+    try {
+      const { data, error } = await supabase
+        .from('configuracion')
+        .select('clave, valor')
+
+      if (error) throw error
+      return data || []
+    } catch (error) {
+      console.error('Error listando configuracion:', error)
+      throw error
+    }
+  },
+
+  async guardar(campos) {
+    try {
+      const payload = Object.entries(campos).map(([clave, valor]) => ({
+        clave,
+        valor: String(valor ?? ''),
+        fecha_actualizacion: new Date().toISOString(),
+      }))
+
+      const { error } = await supabase
+        .from('configuracion')
+        .upsert(payload, { onConflict: 'clave' })
+
+      if (error) throw error
+      return true
+    } catch (error) {
+      console.error('Error guardando configuracion:', error)
+      throw error
+    }
+  },
 }
 
 // Funciones para mesas

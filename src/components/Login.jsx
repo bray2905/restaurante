@@ -54,31 +54,35 @@ function Login() {
               <label htmlFor="username">
                 <i className="fas fa-user" /> Usuario
               </label>
-              <i className="fas fa-user input-icon" />
-              <input
-                type="text"
-                id="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                placeholder="Ingrese su usuario"
-                autoComplete="username"
-              />
+              <div className="input-wrapper">
+                <i className="fas fa-user input-icon" />
+                <input
+                  type="text"
+                  id="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  placeholder="Ingrese su usuario"
+                  autoComplete="username"
+                />
+              </div>
             </div>
             <div className="form-group">
               <label htmlFor="password">
                 <i className="fas fa-key" /> Contraseña
               </label>
-              <i className="fas fa-key input-icon" />
-              <input
-                type="password"
-                id="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                placeholder="Ingrese su contraseña"
-                autoComplete="current-password"
-              />
+              <div className="input-wrapper">
+                <i className="fas fa-key input-icon" />
+                <input
+                  type="password"
+                  id="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  placeholder="Ingrese su contraseña"
+                  autoComplete="current-password"
+                />
+              </div>
             </div>
             <button type="submit" className="btn-login" id="btnSubmit" disabled={loading}>
               <i className={loading ? 'fas fa-spinner fa-spin' : 'fas fa-sign-in-alt'} />

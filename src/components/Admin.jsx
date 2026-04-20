@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { productos, pedidos, mesas, clientes, facturas, reservasJuegos } from '../services/supabase.js'
+import { productos, pedidos, mesas as mesasService, clientes, facturas, reservasJuegos, configuracion } from '../services/supabase.js'
 import '../admin.css'
 
 const initialPedidoForm = {
   cliente: '',
   mesa: '',
-  items: [{ descripcion: '', cantidad: 1, precio: 0 }],
+  items: [{ descripcion: '', cantidad: 1, precio: 0, productoId: null }],
 }
 
 const initialPedidoEdit = {
@@ -13,7 +13,7 @@ const initialPedidoEdit = {
   cliente: '',
   mesa: '',
   estado: 'pendiente',
-  items: [{ descripcion: '', cantidad: 1, precio: 0 }],
+  items: [{ descripcion: '', cantidad: 1, precio: 0, productoId: null }],
 }
 
 const initialReservaForm = {
@@ -47,7 +47,15 @@ const initialFacturaForm = {
   email: '',
   telefono: '',
   direccion: '',
-  items: [{ descripcion: '', cantidad: 1, valorUnitario: 0 }],
+  items: [{ descripcion: '', cantidad: 1, valorUnitario: 0, productoId: null }],
+}
+
+const initialConfigForm = {
+  razon_social: 'Primitivos Restaurante Bar SAS',
+  nit: '901.234.567-8',
+  resolucion_dian: '18740012345678',
+  iva_porcentaje: '19',
+  retencion_fuente: '2.5',
 }
 
 function formatMoney(value) {
@@ -89,12 +97,19 @@ function Admin() {
   const [reservaJuegoModalOpen, setReservaJuegoModalOpen] = useState(false)
   const [productoModalOpen, setProductoModalOpen] = useState(false)
   const [facturaModalOpen, setFacturaModalOpen] = useState(false)
+  const [savingPedido, setSavingPedido] = useState(false)
+  const [savingPedidoEdit, setSavingPedidoEdit] = useState(false)
+  const [savingReserva, setSavingReserva] = useState(false)
+  const [savingProducto, setSavingProducto] = useState(false)
+  const [savingFactura, setSavingFactura] = useState(false)
+  const [savingConfig, setSavingConfig] = useState(false)
 
   const [pedidoForm, setPedidoForm] = useState(initialPedidoForm)
   const [pedidoEdit, setPedidoEdit] = useState(initialPedidoEdit)
   const [reservaForm, setReservaForm] = useState(initialReservaForm)
   const [productoForm, setProductoForm] = useState(initialProductoForm)
   const [facturaForm, setFacturaForm] = useState(initialFacturaForm)
+  const [configForm, setConfigForm] = useState(initialConfigForm)
 
   const fechaHoy = useMemo(() => new Date().toLocaleDateString('es-CO', {
     weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
@@ -118,6 +133,112 @@ function Admin() {
     const iva = Math.round(subtotal * 0.19)
     return { subtotal, iva, total: subtotal + iva }
   }, [facturaForm.items])
+
+  const mergedClients = useMemo(() => {
+    const clientMap = new Map()
+
+    const parseDate = (value) => {
+      if (!value) return null
+      const date = new Date(value)
+      return Number.isNaN(date.getTime()) ? null : date
+    }
+
+    const buildKey = ({ numeroDocumento, email, telefono, nombre }) => {
+      const doc = String(numeroDocumento || '').trim().toLowerCase()
+      if (doc) return `doc:${doc}`
+      const mail = String(email || '').trim().toLowerCase()
+      if (mail) return `mail:${mail}`
+      const phone = String(telefono || '').trim().toLowerCase()
+      if (phone) return `phone:${phone}`
+      return `name:${String(nombre || 'anonimo').trim().toLowerCase()}`
+    }
+
+    const upsertClient = ({
+      nombre,
+      numeroDocumento,
+      telefono,
+      email,
+      total = 0,
+      visita = null,
+    }) => {
+      if (!String(nombre || '').trim()) return
+      const key = buildKey({ numeroDocumento, email, telefono, nombre })
+      const existing = clientMap.get(key) || {
+        nombre: '',
+        numero_documento: '',
+        telefono: '',
+        email: '',
+        total_compras: 0,
+        ultima_visita: null,
+      }
+
+      const visitaDate = parseDate(visita)
+      const ultimaActual = parseDate(existing.ultima_visita)
+      const ultimaVisita =
+        visitaDate && (!ultimaActual || visitaDate > ultimaActual)
+          ? visitaDate.toISOString()
+          : existing.ultima_visita
+
+      clientMap.set(key, {
+        nombre: existing.nombre || nombre || '',
+        numero_documento: existing.numero_documento || numeroDocumento || '',
+        telefono: existing.telefono || telefono || '',
+        email: existing.email || email || '',
+        total_compras: Number(existing.total_compras || 0) + Number(total || 0),
+        ultima_visita: ultimaVisita,
+      })
+    }
+
+    ;(Array.isArray(clients) ? clients : []).forEach((cliente) => {
+      upsertClient({
+        nombre: cliente.nombre,
+        numeroDocumento: cliente.numero_documento || cliente.documento,
+        telefono: cliente.telefono,
+        email: cliente.email,
+        total: cliente.total_compras || cliente.totalCompras || 0,
+        visita: cliente.ultima_visita,
+      })
+    })
+
+    // Clientes con pedidos (ej. los que estan en mesa)
+    ;(Array.isArray(orders) ? orders : []).forEach((pedido) => {
+      upsertClient({
+        nombre: pedido.cliente_nombre || pedido.cliente,
+        total: pedido.total || 0,
+        visita: pedido.fecha_pedido || pedido.fecha,
+      })
+    })
+
+    // Clientes con facturas emitidas
+    ;(Array.isArray(invoices) ? invoices : []).forEach((factura) => {
+      upsertClient({
+        nombre: factura.cliente_nombre || factura.cliente,
+        numeroDocumento: factura.numero_documento || factura.numero,
+        telefono: factura.telefono,
+        email: factura.email,
+        total: factura.total || 0,
+        visita: factura.fecha_emision,
+      })
+    })
+
+    ;(Array.isArray(reservations) ? reservations : []).forEach((reserva) => {
+      upsertClient({
+        nombre: reserva.cliente_nombre || reserva.cliente,
+        telefono: reserva.telefono,
+        total: reserva.total || 0,
+        visita: reserva.fecha_creacion || reserva.fecha,
+      })
+    })
+
+    return Array.from(clientMap.values()).sort((a, b) => {
+      const aDate = parseDate(a.ultima_visita)
+      const bDate = parseDate(b.ultima_visita)
+      if (!aDate && !bDate) return String(a.nombre).localeCompare(String(b.nombre))
+      if (!aDate) return 1
+      if (!bDate) return -1
+      return bDate - aDate
+    })
+  }, [clients, orders, invoices, reservations])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -186,6 +307,7 @@ function Admin() {
         loadReservations(),
         loadInvoices(),
         loadClients(),
+        loadConfig(),
       ])
     } catch (error) {
       showAlert(error.message || 'Error cargando datos', 'error')
@@ -214,7 +336,7 @@ function Admin() {
 
   const loadMesas = async () => {
     try {
-      const data = await mesas.listar()
+      const data = await mesasService.listar()
       setMesas(Array.isArray(data) ? data : [])
     } catch (error) {
       console.error('loadMesas', error)
@@ -248,6 +370,19 @@ function Admin() {
     }
   }
 
+  const loadConfig = async () => {
+    try {
+      const data = await configuracion.listar()
+      const mapped = (Array.isArray(data) ? data : []).reduce((acc, item) => {
+        acc[item.clave] = item.valor
+        return acc
+      }, {})
+      setConfigForm((prev) => ({ ...prev, ...mapped }))
+    } catch (error) {
+      console.error('loadConfig', error)
+    }
+  }
+
   const handleSectionChange = (section) => {
     setActiveSection(section)
     setSidebarActive(false)
@@ -257,6 +392,7 @@ function Admin() {
     if (section === 'clientes') loadClients()
     if (section === 'mesas') loadMesas()
     if (section === 'reservas-juegos') loadReservations()
+    if (section === 'configuracion') loadConfig()
   }
 
   const logout = () => {
@@ -319,9 +455,28 @@ function Admin() {
 
   const updatePedidoItem = (index, field, value, edit = false) => {
     const form = edit ? pedidoEdit : pedidoForm
-    const updatedItems = form.items.map((item, idx) =>
-      idx === index ? { ...item, [field]: field === 'descripcion' ? value : Number(value) } : item
-    )
+    const updatedItems = form.items.map((item, idx) => {
+      if (idx !== index) return item
+
+      if (field === 'productoId') {
+        const selectedId = Number(value)
+        const productMatch = inventory.find((producto) => Number(producto.id) === selectedId)
+
+        return {
+          ...item,
+          descripcion: productMatch?.nombre || '',
+          productoId: productMatch?.id || null,
+          // Siempre usa el precio actual del inventario para evitar inconsistencias.
+          precio: Number(productMatch?.precio || 0),
+        }
+      }
+
+      return {
+        ...item,
+        [field]: Number(value),
+      }
+    })
+
     if (edit) {
       setPedidoEdit((prev) => ({ ...prev, items: updatedItems }))
     } else {
@@ -332,34 +487,51 @@ function Admin() {
   const addPedidoItem = () => {
     setPedidoForm((prev) => ({
       ...prev,
-      items: [...prev.items, { descripcion: '', cantidad: 1, precio: 0 }],
+      items: [...prev.items, { descripcion: '', cantidad: 1, precio: 0, productoId: null }],
     }))
   }
 
   const addPedidoEditItem = () => {
     setPedidoEdit((prev) => ({
       ...prev,
-      items: [...prev.items, { descripcion: '', cantidad: 1, precio: 0 }],
+      items: [...prev.items, { descripcion: '', cantidad: 1, precio: 0, productoId: null }],
     }))
   }
 
   const guardarPedido = async (event) => {
     event.preventDefault()
     if (!pedidoForm.mesa) return showAlert('Selecciona una mesa', 'error')
-    if (!pedidoForm.items.some((item) => item.descripcion && item.cantidad > 0 && item.precio >= 0)) {
+    if (!pedidoForm.items.some((item) => item.productoId && item.cantidad > 0)) {
       return showAlert('Agrega al menos un producto', 'error')
     }
 
     try {
+      setSavingPedido(true)
+
+      const mappedItems = pedidoForm.items
+        .filter((item) => item.productoId && item.cantidad > 0)
+        .map((item) => {
+          const product = inventory.find((producto) => Number(producto.id) === Number(item.productoId))
+
+          return {
+            descripcion: product?.nombre || item.descripcion,
+            // Persistimos precio desde inventario para evitar inconsistencias.
+            precio: Number(product?.precio ?? item.precio),
+            cantidad: Number(item.cantidad),
+            productoId: product?.id,
+          }
+        })
+
+      const missingProduct = mappedItems.find((item) => !item.productoId)
+      if (missingProduct) {
+        return showAlert('Cada item del pedido debe coincidir con un producto existente en Inventario', 'error')
+      }
+
       const pedidoData = {
         cliente: pedidoForm.cliente || 'Sin nombre',
         mesa: Number(pedidoForm.mesa),
         total: pedidoTotal,
-        items: pedidoForm.items.map((item) => ({
-          descripcion: item.descripcion,
-          precio: item.precio,
-          cantidad: item.cantidad,
-        })),
+        items: mappedItems,
       }
 
       await pedidos.crear(pedidoData)
@@ -368,6 +540,8 @@ function Admin() {
       showAlert('Pedido creado correctamente')
     } catch (error) {
       showAlert(error.message || 'Error creando pedido', 'error')
+    } finally {
+      setSavingPedido(false)
     }
   }
 
@@ -377,11 +551,20 @@ function Admin() {
       cliente: pedido.cliente || pedido.cliente_nombre || '',
       mesa: pedido.mesa || pedido.mesa_id || '',
       estado: pedido.estado || 'pendiente',
-      items: (pedido.items || []).map((item) => ({
-        descripcion: item.descripcion || item.nombre || '',
-        cantidad: item.cantidad || 1,
-        precio: item.precio || item.precio_unitario || 0,
-      })),
+      items: (pedido.items || []).map((item) => {
+        const byId = inventory.find((producto) => Number(producto.id) === Number(item.productoId || item.producto_id))
+        const byName = inventory.find(
+          (producto) => String(producto.nombre || '').trim().toLowerCase() === String(item.descripcion || item.nombre || '').trim().toLowerCase()
+        )
+        const product = byId || byName
+
+        return {
+          descripcion: product?.nombre || item.descripcion || item.nombre || '',
+          cantidad: item.cantidad || 1,
+          precio: Number(product?.precio ?? item.precio ?? item.precio_unitario ?? 0),
+          productoId: product?.id || item.productoId || item.producto_id || null,
+        }
+      }),
     })
     setEditarPedidoModalOpen(true)
     document.body.style.overflow = 'hidden'
@@ -392,6 +575,7 @@ function Admin() {
     if (!pedidoEdit.mesa) return showAlert('Selecciona una mesa', 'error')
 
     try {
+      setSavingPedidoEdit(true)
       await pedidos.actualizar(pedidoEdit.id, {
         cliente_nombre: pedidoEdit.cliente,
         mesa_id: Number(pedidoEdit.mesa),
@@ -403,6 +587,8 @@ function Admin() {
       showAlert('Pedido actualizado')
     } catch (error) {
       showAlert(error.message || 'Error actualizando pedido', 'error')
+    } finally {
+      setSavingPedidoEdit(false)
     }
   }
 
@@ -452,6 +638,7 @@ function Admin() {
     if (!reservaForm.juego) return showAlert('Selecciona un juego', 'error')
 
     try {
+      setSavingReserva(true)
       await reservasJuegos.crear({
         nombre: reservaForm.cliente || 'Sin nombre',
         telefono: reservaForm.telefono,
@@ -466,6 +653,8 @@ function Admin() {
       showAlert('Reserva confirmada')
     } catch (error) {
       showAlert(error.message || 'Error guardando reserva', 'error')
+    } finally {
+      setSavingReserva(false)
     }
   }
 
@@ -511,6 +700,7 @@ function Admin() {
     }
 
     try {
+      setSavingProducto(true)
       if (productoForm.id) {
         await productos.actualizar(productoForm.id, productoData)
       } else {
@@ -522,6 +712,8 @@ function Admin() {
       showAlert(productoForm.id ? 'Producto actualizado' : 'Producto agregado')
     } catch (error) {
       showAlert(error.message || 'Error guardando producto', 'error')
+    } finally {
+      setSavingProducto(false)
     }
   }
 
@@ -576,11 +768,31 @@ function Admin() {
   const addFacturaItem = () => {
     setFacturaForm((prev) => ({
       ...prev,
-      items: [...prev.items, { descripcion: '', cantidad: 1, valorUnitario: 0 }],
+      items: [...prev.items, { descripcion: '', cantidad: 1, valorUnitario: 0, productoId: null }],
     }))
   }
 
   const updateFacturaItem = (index, field, value) => {
+    if (field === 'productoId') {
+      const selectedId = Number(value)
+      const productMatch = inventory.find((producto) => Number(producto.id) === selectedId)
+
+      setFacturaForm((prev) => ({
+        ...prev,
+        items: prev.items.map((item, idx) =>
+          idx === index
+            ? {
+              ...item,
+              productoId: productMatch?.id || null,
+              descripcion: productMatch?.nombre || '',
+              valorUnitario: Number(productMatch?.precio || 0),
+            }
+            : item
+        ),
+      }))
+      return
+    }
+
     setFacturaForm((prev) => ({
       ...prev,
       items: prev.items.map((item, idx) =>
@@ -589,10 +801,44 @@ function Admin() {
     }))
   }
 
+  const updateConfigField = (field, value) => {
+    setConfigForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  const guardarConfiguracion = async (event) => {
+    event.preventDefault()
+    try {
+      setSavingConfig(true)
+      await configuracion.guardar(configForm)
+      await loadConfig()
+      showAlert('Configuración guardada correctamente')
+    } catch (error) {
+      showAlert(error.message || 'Error guardando configuración', 'error')
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
   const guardarFactura = async (event) => {
     event.preventDefault()
     if (!facturaForm.items.length) return showAlert('Agrega al menos un item', 'error')
     if (!facturaForm.nombre.trim()) return showAlert('Nombre del cliente es requerido', 'error')
+
+    const mappedItems = facturaForm.items
+      .filter((item) => item.productoId && item.cantidad > 0)
+      .map((item) => {
+        const product = inventory.find((producto) => Number(producto.id) === Number(item.productoId))
+        return {
+          descripcion: product?.nombre || item.descripcion,
+          cantidad: Number(item.cantidad),
+          valorUnitario: Number(product?.precio ?? item.valorUnitario),
+          productoId: product?.id,
+        }
+      })
+
+    if (!mappedItems.length) {
+      return showAlert('Selecciona al menos un producto de inventario en los items', 'error')
+    }
 
     const facturaData = {
       tipoDoc: facturaForm.tipoDoc,
@@ -601,14 +847,11 @@ function Admin() {
       email: facturaForm.email,
       telefono: facturaForm.telefono,
       direccion: facturaForm.direccion,
-      items: facturaForm.items.map((item) => ({
-        descripcion: item.descripcion,
-        cantidad: item.cantidad,
-        valorUnitario: item.valorUnitario,
-      })),
+      items: mappedItems,
     }
 
     try {
+      setSavingFactura(true)
       const nuevaFactura = await facturas.crear(facturaData)
       await loadInvoices()
       localStorage.setItem('factura_actual', JSON.stringify({
@@ -629,6 +872,8 @@ function Admin() {
       showAlert('Factura generada')
     } catch (error) {
       showAlert(error.message || 'Error generando factura', 'error')
+    } finally {
+      setSavingFactura(false)
     }
   }
 
@@ -699,7 +944,7 @@ function Admin() {
         </header>
 
         <section id="dashboard" className={activeSection === 'dashboard' ? 'section active' : 'section'}>
-          <div className="section-header">
+          <div className="section-header panel-header">
             <div>
               <h1>Dashboard</h1>
               <p>Resumen general - <span id="fechaHoy">{fechaHoy}</span></p>
@@ -750,9 +995,9 @@ function Admin() {
         </section>
 
         <section id="pedidos" className={activeSection === 'pedidos' ? 'section active' : 'section'}>
-          <div className="section-header">
+          <div className="section-header panel-header">
             <div><h1>Gestión de Pedidos</h1><p>Administra todos los pedidos</p></div>
-            <button className="btn-primary" type="button" onClick={() => openModal('pedidoModal')}><i className="fas fa-plus"></i> Nuevo Pedido</button>
+            <button className="btn-primary panel-action-btn" type="button" onClick={() => openModal('pedidoModal')}><i className="fas fa-plus"></i> Nuevo Pedido</button>
           </div>
           <div className="filter-bar">
             <button className={`filter-btn${pedidoFilter === 'todos' ? ' active' : ''}`} onClick={() => setPedidoFilter('todos')}>Todos</button>
@@ -800,9 +1045,9 @@ function Admin() {
         </section>
 
         <section id="reservas-juegos" className={activeSection === 'reservas-juegos' ? 'section active' : 'section'}>
-          <div className="section-header">
+          <div className="section-header panel-header">
             <div><h1>Reservas de Juegos</h1><p>Gestiona bolera, futbolín, billares y ping pong</p></div>
-            <button className="btn-primary" type="button" onClick={() => openModal('reservaJuegoModal')}><i className="fas fa-plus"></i> Nueva Reserva</button>
+            <button className="btn-primary panel-action-btn" type="button" onClick={() => openModal('reservaJuegoModal')}><i className="fas fa-plus"></i> Nueva Reserva</button>
           </div>
           <div className="stats-grid" style={{ marginBottom: '20px' }}>
             <div className="stat-card"><div className="stat-icon" style={{ background: 'linear-gradient(135deg,#FF6B6B,#EE5A5A)' }}><i className="fas fa-bowling-ball"></i></div><div className="stat-info"><h3 id="statBolos">{stats.bolos}</h3><p>Bolos</p></div></div>
@@ -849,13 +1094,13 @@ function Admin() {
         </section>
 
         <section id="inventario" className={activeSection === 'inventario' ? 'section active' : 'section'}>
-          <div className="section-header">
-            <div><h1>Inventario</h1><p>Control de productos y stock</p></div>
-            <button className="btn-primary" type="button" onClick={() => openModal('productoModal')}><i className="fas fa-plus"></i> Agregar Producto</button>
+          <div className="section-header panel-header inventory-header">
+            <div className="inventory-heading"><h1>Inventario</h1><p>Control de productos y stock</p></div>
+            <button className="btn-primary panel-action-btn inventory-add-btn" type="button" onClick={() => openModal('productoModal')}><i className="fas fa-plus"></i> Agregar Producto</button>
           </div>
           <div className="card">
             <div className="table-container">
-              <table className="data-table">
+              <table className="data-table inventory-table">
                 <thead>
                   <tr>
                     <th>Producto</th>
@@ -868,17 +1113,57 @@ function Admin() {
                 </thead>
                 <tbody>
                   {inventory.length === 0 ? (
-                    <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#888' }}>Sin productos</td></tr>
+                    <tr>
+                      <td colSpan="6" className="inventory-empty-row">
+                        <i className="fas fa-box-open" /> Sin productos
+                      </td>
+                    </tr>
                   ) : inventory.map((producto) => (
                     <tr key={producto.id}>
-                      <td>{producto.nombre}</td>
+                      <td>
+                        <div className="inventory-product-cell">
+                          <div className="inventory-thumb">
+                            {producto.imagen_url ? (
+                              <>
+                                <img
+                                  src={producto.imagen_url}
+                                  alt={producto.nombre}
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none'
+                                    const fallback = e.currentTarget.nextElementSibling
+                                    if (fallback) fallback.style.display = 'flex'
+                                  }}
+                                />
+                                <span className="thumb-fallback" style={{ display: 'none' }}>
+                                  <i className="fas fa-image" />
+                                </span>
+                              </>
+                            ) : (
+                              <span className="thumb-fallback" style={{ display: 'flex' }}>
+                                <i className="fas fa-image" />
+                              </span>
+                            )}
+                          </div>
+                          <strong>{producto.nombre}</strong>
+                        </div>
+                      </td>
                       <td>{producto.categoria}</td>
-                      <td>{producto.stock}</td>
+                      <td>{producto.stock} uds</td>
                       <td>{formatMoney(producto.precio)}</td>
-                      <td>{producto.estado}</td>
-                      <td style={{ display: 'flex', gap: '6px' }}>
-                        <button className="btn-secondary" type="button" onClick={() => editarProducto(producto)}>Editar</button>
-                        <button className="btn-secondary" type="button" onClick={() => eliminarProducto(producto.id)}>Eliminar</button>
+                      <td>
+                        <span className={`badge ${producto.estado === 'agotado' ? 'badge-agotado' : 'badge-disponible'}`}>
+                          {producto.estado || 'disponible'}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="inventory-actions">
+                          <button className="inventory-icon-btn" type="button" onClick={() => editarProducto(producto)} aria-label="Editar producto" title="Editar">
+                            <i className="fas fa-pen-to-square" />
+                          </button>
+                          <button className="inventory-icon-btn danger" type="button" onClick={() => eliminarProducto(producto.id)} aria-label="Eliminar producto" title="Eliminar">
+                            <i className="fas fa-trash" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -889,9 +1174,9 @@ function Admin() {
         </section>
 
         <section id="facturacion" className={activeSection === 'facturacion' ? 'section active' : 'section'}>
-          <div className="section-header">
+          <div className="section-header panel-header">
             <div><h1>Facturación Electrónica</h1><p>Conforme a normativa DIAN Colombia</p></div>
-            <button className="btn-primary" type="button" onClick={() => openModal('facturaModal')}><i className="fas fa-file-invoice"></i> Nueva Factura</button>
+            <button className="btn-primary panel-action-btn" type="button" onClick={() => openModal('facturaModal')}><i className="fas fa-file-invoice"></i> Nueva Factura</button>
           </div>
           <div className="card" style={{ marginBottom: '20px' }}>
             <div className="card-header"><h3><i className="fas fa-building"></i> Datos del Establecimiento</h3></div>
@@ -943,7 +1228,7 @@ function Admin() {
         </section>
 
         <section id="clientes" className={activeSection === 'clientes' ? 'section active' : 'section'}>
-          <div className="section-header"><div><h1>Base de Datos de Clientes</h1><p>Historial y datos</p></div></div>
+          <div className="section-header panel-header"><div><h1>Base de Datos de Clientes</h1><p>Historial y datos</p></div></div>
           <div className="card">
             <div className="table-container">
               <table className="data-table">
@@ -958,9 +1243,9 @@ function Admin() {
                   </tr>
                 </thead>
                 <tbody>
-                  {clients.length === 0 ? (
+                  {mergedClients.length === 0 ? (
                     <tr><td colSpan="6" style={{ textAlign: 'center', padding: '40px', color: '#888' }}>Sin clientes</td></tr>
-                  ) : clients.map((cliente, index) => (
+                  ) : mergedClients.map((cliente, index) => (
                     <tr key={index}>
                       <td>{cliente.nombre}</td>
                       <td>{cliente.numero_documento || cliente.documento}</td>
@@ -977,9 +1262,9 @@ function Admin() {
         </section>
 
         <section id="mesas" className={activeSection === 'mesas' ? 'section active' : 'section'}>
-          <div className="section-header">
+          <div className="section-header panel-header">
             <div><h1>Control de Mesas</h1><p>Estado actual</p></div>
-            <button className="btn-secondary" type="button" onClick={resetMesas}><i className="fas fa-redo"></i> Resetear Todas</button>
+            <button className="btn-secondary panel-action-btn" type="button" onClick={resetMesas}><i className="fas fa-redo"></i> Resetear Todas</button>
           </div>
           <div className="mesas-grid" id="mesasGrid">
             {mesas.length === 0 ? (
@@ -995,7 +1280,7 @@ function Admin() {
         </section>
 
         <section id="reportes" className={activeSection === 'reportes' ? 'section active' : 'section'}>
-          <div className="section-header"><div><h1>Reportes</h1><p>Análisis de ventas</p></div></div>
+          <div className="section-header panel-header"><div><h1>Reportes</h1><p>Análisis de ventas</p></div></div>
           <div className="reportes-grid">
             <div className="card"><div className="card-header"><h3><i className="fas fa-trophy"></i> Más Vendidos</h3></div><div className="card-body" id="productosMasVendidos">
               {orders.length === 0 ? <p style={{ textAlign: 'center', color: '#888', padding: '30px' }}>Sin datos</p> : null}
@@ -1007,24 +1292,26 @@ function Admin() {
         </section>
 
         <section id="configuracion" className={activeSection === 'configuracion' ? 'section active' : 'section'}>
-          <div className="section-header"><div><h1>Configuración</h1><p>Datos e impuestos</p></div></div>
+          <div className="section-header panel-header"><div><h1>Configuración</h1><p>Datos e impuestos</p></div></div>
           <div className="card"><div className="card-body">
-            <form id="configForm">
+            <form id="configForm" onSubmit={guardarConfiguracion}>
               <h3>Datos del Establecimiento</h3>
               <div className="form-row">
-                <div className="form-group"><label>Razón Social</label><input type="text" defaultValue="Primitivos Restaurante Bar SAS" /></div>
-                <div className="form-group"><label>NIT</label><input type="text" defaultValue="901.234.567-8" /></div>
+                <div className="form-group"><label>Razón Social</label><input type="text" value={configForm.razon_social} onChange={(e) => updateConfigField('razon_social', e.target.value)} /></div>
+                <div className="form-group"><label>NIT</label><input type="text" value={configForm.nit} onChange={(e) => updateConfigField('nit', e.target.value)} /></div>
               </div>
               <div className="form-row">
-                <div className="form-group"><label>Resolución DIAN</label><input type="text" defaultValue="18740012345678" /></div>
+                <div className="form-group"><label>Resolución DIAN</label><input type="text" value={configForm.resolucion_dian} onChange={(e) => updateConfigField('resolucion_dian', e.target.value)} /></div>
                 <div className="form-group"><label>Fecha</label><input type="date" defaultValue="2024-01-01" /></div>
               </div>
               <h3>Impuestos</h3>
               <div className="form-row">
-                <div className="form-group"><label>IVA (%)</label><input type="number" defaultValue="19" /></div>
-                <div className="form-group"><label>Retención (%)</label><input type="number" defaultValue="2.5" /></div>
+                <div className="form-group"><label>IVA (%)</label><input type="number" value={configForm.iva_porcentaje} onChange={(e) => updateConfigField('iva_porcentaje', e.target.value)} /></div>
+                <div className="form-group"><label>Retención (%)</label><input type="number" value={configForm.retencion_fuente} onChange={(e) => updateConfigField('retencion_fuente', e.target.value)} /></div>
               </div>
-              <button type="button" className="btn-primary" style={{ marginTop: '20px' }}>Guardar</button>
+              <button type="submit" className="btn-primary" style={{ marginTop: '20px' }} disabled={savingConfig}>
+                {savingConfig ? 'Guardando...' : 'Guardar'}
+              </button>
             </form>
           </div></div>
         </section>
@@ -1046,14 +1333,21 @@ function Admin() {
                 <h3 style={{ color: 'var(--color-gold)', margin: '20px 0 15px' }}>Productos</h3>
                 {pedidoForm.items.map((item, index) => (
                   <div className="editable-item" key={index}>
-                    <input value={item.descripcion} placeholder="Descripción" onChange={(e) => updatePedidoItem(index, 'descripcion', e.target.value)} required />
+                    <select value={item.productoId || ''} onChange={(e) => updatePedidoItem(index, 'productoId', e.target.value)} required>
+                      <option value="">Seleccionar producto</option>
+                      {inventory.map((producto) => (
+                        <option key={producto.id} value={producto.id}>
+                          {producto.nombre} - {formatMoney(producto.precio)}
+                        </option>
+                      ))}
+                    </select>
                     <input type="number" value={item.cantidad} min="1" onChange={(e) => updatePedidoItem(index, 'cantidad', e.target.value)} required />
-                    <input type="number" value={item.precio} min="0" onChange={(e) => updatePedidoItem(index, 'precio', e.target.value)} required />
+                    <input type="number" value={item.precio} min="0" readOnly required />
                   </div>
                 ))}
                 <button type="button" className="btn-secondary" onClick={addPedidoItem} style={{ marginBottom: '15px' }}><i className="fas fa-plus"></i> Agregar</button>
                 <div className="pedido-total"><h3>Total: {formatMoney(pedidoTotal)}</h3></div>
-                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('pedidoModal')}>Cancelar</button><button type="submit" className="btn-primary">Guardar</button></div>
+                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('pedidoModal')} disabled={savingPedido}>Cancelar</button><button type="submit" className="btn-primary" disabled={savingPedido}>{savingPedido ? 'Guardando...' : 'Guardar'}</button></div>
               </form>
             </div>
           </div>
@@ -1076,9 +1370,16 @@ function Admin() {
                 <h3 style={{ color: 'var(--color-gold)', margin: '20px 0 15px' }}>Productos</h3>
                 {pedidoEdit.items.map((item, index) => (
                   <div className="editable-item" key={index}>
-                    <input value={item.descripcion} placeholder="Descripción" onChange={(e) => updatePedidoItem(index, 'descripcion', e.target.value, true)} required />
+                    <select value={item.productoId || ''} onChange={(e) => updatePedidoItem(index, 'productoId', e.target.value, true)} required>
+                      <option value="">Seleccionar producto</option>
+                      {inventory.map((producto) => (
+                        <option key={producto.id} value={producto.id}>
+                          {producto.nombre} - {formatMoney(producto.precio)}
+                        </option>
+                      ))}
+                    </select>
                     <input type="number" value={item.cantidad} min="1" onChange={(e) => updatePedidoItem(index, 'cantidad', e.target.value, true)} required />
-                    <input type="number" value={item.precio} min="0" onChange={(e) => updatePedidoItem(index, 'precio', e.target.value, true)} required />
+                    <input type="number" value={item.precio} min="0" readOnly required />
                   </div>
                 ))}
                 <button type="button" className="btn-secondary" onClick={addPedidoEditItem} style={{ marginBottom: '15px' }}><i className="fas fa-plus"></i> Agregar</button>
@@ -1089,7 +1390,7 @@ function Admin() {
                   <option value="completado">Completado</option>
                   <option value="cancelado">Cancelado</option>
                 </select></div>
-                <div className="modal-footer"><button type="button" className="btn-danger" onClick={eliminarPedido}>Eliminar</button><button type="button" className="btn-secondary" onClick={() => closeModal('editarPedidoModal')}>Cancelar</button><button type="submit" className="btn-primary">Guardar</button></div>
+                <div className="modal-footer"><button type="button" className="btn-danger" onClick={eliminarPedido} disabled={savingPedidoEdit}>Eliminar</button><button type="button" className="btn-secondary" onClick={() => closeModal('editarPedidoModal')} disabled={savingPedidoEdit}>Cancelar</button><button type="submit" className="btn-primary" disabled={savingPedidoEdit}>{savingPedidoEdit ? 'Guardando...' : 'Guardar'}</button></div>
               </form>
             </div>
           </div>
@@ -1118,7 +1419,7 @@ function Admin() {
                   <option value={4}>4 horas</option>
                 </select></div><div className="form-group"><label>Personas</label><input type="number" min={1} max={20} value={reservaForm.personas} onChange={(e) => updateReservaField('personas', Number(e.target.value))} /></div></div>
                 <div className="factura-totales"><div className="total-row"><span>Precio/hora:</span><span>{formatMoney(reservaForm.precioHora)}</span></div><div className="total-row total-final"><span>TOTAL:</span><span>{formatMoney(reservaForm.total)}</span></div></div>
-                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('reservaJuegoModal')}>Cancelar</button><button type="submit" className="btn-primary">Confirmar</button></div>
+                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('reservaJuegoModal')} disabled={savingReserva}>Cancelar</button><button type="submit" className="btn-primary" disabled={savingReserva}>{savingReserva ? 'Guardando...' : 'Confirmar'}</button></div>
               </form>
             </div>
           </div>
@@ -1147,7 +1448,7 @@ function Admin() {
                 <div className="form-group"><label>Imagen</label><input type="file" accept="image/*" onChange={handleProductoImage} />
                   {productoForm.imagenPreview && (<img src={productoForm.imagenPreview} alt="Preview" style={{ maxWidth: '100%', maxHeight: '150px', marginTop: '10px', borderRadius: '8px' }} />)}
                 </div>
-                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('productoModal')}>Cancelar</button><button type="submit" className="btn-primary">Guardar</button></div>
+                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('productoModal')} disabled={savingProducto}>Cancelar</button><button type="submit" className="btn-primary" disabled={savingProducto}>{savingProducto ? 'Guardando...' : 'Guardar'}</button></div>
               </form>
             </div>
           </div>
@@ -1170,14 +1471,21 @@ function Admin() {
                 <h3>Items</h3>
                 {facturaForm.items.map((item, index) => (
                   <div className="editable-item" key={index}>
-                    <input value={item.descripcion} placeholder="Descripción" onChange={(e) => updateFacturaItem(index, 'descripcion', e.target.value)} required />
+                    <select value={item.productoId || ''} onChange={(e) => updateFacturaItem(index, 'productoId', e.target.value)} required>
+                      <option value="">Seleccionar producto</option>
+                      {inventory.map((producto) => (
+                        <option key={producto.id} value={producto.id}>
+                          {producto.nombre} - {formatMoney(producto.precio)}
+                        </option>
+                      ))}
+                    </select>
                     <input type="number" value={item.cantidad} min="1" onChange={(e) => updateFacturaItem(index, 'cantidad', e.target.value)} required />
-                    <input type="number" value={item.valorUnitario} min="0" onChange={(e) => updateFacturaItem(index, 'valorUnitario', e.target.value)} required />
+                    <input type="number" value={item.valorUnitario} min="0" readOnly required />
                   </div>
                 ))}
                 <button type="button" className="btn-secondary" onClick={addFacturaItem} style={{ marginBottom: '15px' }}><i className="fas fa-plus"></i> Agregar Item</button>
                 <div className="factura-totales"><div className="total-row"><span>Subtotal:</span><span>{formatMoney(facturaTotales.subtotal)}</span></div><div className="total-row"><span>IVA (19%):</span><span>{formatMoney(facturaTotales.iva)}</span></div><div className="total-row total-final"><span>TOTAL:</span><span>{formatMoney(facturaTotales.total)}</span></div></div>
-                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('facturaModal')}>Cancelar</button><button type="submit" className="btn-primary">Generar</button></div>
+                <div className="modal-footer"><button type="button" className="btn-secondary" onClick={() => closeModal('facturaModal')} disabled={savingFactura}>Cancelar</button><button type="submit" className="btn-primary" disabled={savingFactura}>{savingFactura ? 'Generando...' : 'Generar'}</button></div>
               </form>
             </div>
           </div>

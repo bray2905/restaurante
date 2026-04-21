@@ -170,6 +170,47 @@ export const productos = {
   }
 }
 
+// Funciones para resultados de Tetrix
+export const tetrixResultados = {
+  async guardar(data) {
+    try {
+      const { data: resultado, error } = await supabase
+        .from('tetrix_resultados')
+        .insert([{
+          nombre_jugador: data.nombre,
+          puntaje: data.puntaje,
+          nivel: data.nivel,
+          lineas_eliminadas: data.lineas,
+          fecha_juego: new Date().toISOString()
+        }])
+        .select()
+        .single()
+
+      if (error) throw error
+      return resultado
+    } catch (error) {
+      console.error('Error guardando resultado de Tetrix:', error)
+      throw error
+    }
+  },
+
+  async listar() {
+    try {
+      const { data, error } = await supabase
+        .from('tetrix_resultados')
+        .select('*')
+        .order('puntaje', { ascending: false })
+        .limit(10)
+
+      if (error) throw error
+      return data
+    } catch (error) {
+      console.error('Error listando resultados de Tetrix:', error)
+      throw error
+    }
+  }
+}
+
 // Funciones para pedidos
 export const pedidos = {
   async listar() {

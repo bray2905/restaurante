@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import '../styles/Tetrix.css'
+import { tetrixResultados } from '../services/supabase'
 
 const ROWS = 20
 const COLS = 10
@@ -35,6 +36,10 @@ function Tetrix() {
   const [board, setBoard] = useState(Array(ROWS).fill().map(() => Array(COLS).fill(null)))
   const [currentPiece, setCurrentPiece] = useState(null)
   const [gameOver, setGameOver] = useState(false)
+  const [level, setLevel] = useState(1)
+  const [totalLinesCleared, setTotalLinesCleared] = useState(0)
+  const [speed, setSpeed] = useState(800)
+  const [resultadoGuardado, setResultadoGuardado] = useState(false)
 
   // Inicializar pieza actual
   const spawnPiece = useCallback(() => {
@@ -55,9 +60,37 @@ function Tetrix() {
     }
     setGameStarted(true)
     setScore(0)
+    setLevel(1)
+    setTotalLinesCleared(0)
+    setSpeed(800)
+    setResultadoGuardado(false)
     setGameOver(false)
     setBoard(Array(ROWS).fill().map(() => Array(COLS).fill(null)))
     setCurrentPiece(spawnPiece())
+  }
+
+  // Finalizar juego manualmente
+  const endGame = () => {
+    guardarResultado()
+    setGameStarted(false)
+    setGameOver(false)
+  }
+
+  // Guardar resultado en la base de datos
+  const guardarResultado = async () => {
+    try {
+      await tetrixResultados.guardar({
+        nombre: playerName,
+        puntaje: score,
+        nivel: level,
+        lineas: totalLinesCleared
+      })
+      setResultadoGuardado(true)
+      console.log('Resultado guardado exitosamente')
+    } catch (error) {
+      console.error('Error al guardar resultado:', error)
+      alert('Error al guardar el resultado. Intenta de nuevo.')
+    }
   }
 
   // Rotar pieza
@@ -113,14 +146,14 @@ function Tetrix() {
   // Bajar pieza
   const dropPiece = useCallback(() => {
     if (!currentPiece || gameOver) return
-    const newRow = currentPiece.row + 1
-    if (newRow < ROWS - 1) {
-      setCurrentPiece({ ...currentPiece, row: newRow })
+    const testPiece = { ...currentPiece, row: currentPiece.row + 1 }
+    if (canPlace(board, testPiece)) {
+      setCurrentPiece(testPiece)
     } else {
       // Pieza se detiene
       placePiece()
     }
-  }, [currentPiece, gameOver])
+  }, [currentPiece, gameOver, board])
 
   // Colocar pieza
   const placePiece = useCallback(() => {
@@ -147,7 +180,20 @@ function Tetrix() {
       }
     }
 
-    setScore(prev => prev + linesCleared * 100)
+    // Actualizar puntos con bonus por líneas múltiples
+    const lineBonus = [0, 100, 300, 500, 800][linesCleared] || 1000
+    setScore(prev => prev + lineBonus)
+    
+    // Actualizar líneas totales, nivel y velocidad
+    setTotalLinesCleared(prev => {
+      const newTotal = prev + linesCleared
+      const newLevel = Math.floor(newTotal / 5) + 1
+      const newSpeed = Math.max(200, 800 - (newLevel - 1) * 50)
+      setLevel(newLevel)
+      setSpeed(newSpeed)
+      return newTotal
+    })
+    
     setBoard(newBoard)
     
     const newPiece = spawnPiece()
@@ -173,19 +219,26 @@ function Tetrix() {
     })
   }
 
+  // Cuando el juego termina, guardar resultado
+  useEffect(() => {
+    if (gameOver && gameStarted) {
+      guardarResultado()
+    }
+  }, [gameOver])
+
   // Game loop
   useEffect(() => {
     if (!gameStarted || gameOver) return
 
     const interval = setInterval(() => {
       dropPiece()
-    }, 800)
+    }, speed)
 
     return () => clearInterval(interval)
-  }, [gameStarted, gameOver, dropPiece])
+  }, [gameStarted, gameOver, dropPiece, speed])
 
   return (
-    <section id="juegos" className="tetrix-section">
+    <section id="tetrix" className="tetrix-section">
       <div className="tetrix-container">
         <div className="tetrix-content">
           <h2>🎮 TETRIX</h2>
@@ -214,6 +267,14 @@ function Tetrix() {
                 <div className="score-info">
                   <span className="info-label">Puntaje:</span>
                   <span className="info-value">{score}</span>
+                </div>
+                <div className="level-info">
+                  <span className="info-label">Nivel:</span>
+                  <span className="info-value">{level}</span>
+                </div>
+                <div className="lines-info">
+                  <span className="info-label">Líneas:</span>
+                  <span className="info-value">{totalLinesCleared}</span>
                 </div>
               </div>
 
@@ -256,13 +317,21 @@ function Tetrix() {
                 <button onClick={rotatePiece} className="tetrix-btn-control">⟲ Rotar</button>
                 <button onClick={() => movePiece(1)} className="tetrix-btn-control">Derecha →</button>
               </div>
+              <button onClick={endGame} className="tetrix-btn-end">Finalizar Juego</button>
 
               {gameOver && (
                 <div className="tetrix-game-over">
                   <div className="game-over-modal">
                     <h3>¡GAME OVER!</h3>
                     <p>Puntaje Final: <strong>{score}</strong></p>
-                    <button onClick={() => setGameStarted(false)} className="tetrix-btn-restart">
+                    <p className="tetrix-final-stats">Nivel: {level} | Líneas: {totalLinesCleared}</p>
+                    {resultadoGuardado && (
+                      <p className="tetrix-saved">✓ Resultado guardado en la base de datos</p>
+                    )}
+                    <button onClick={() => {
+                      setGameStarted(false)
+                      setResultadoGuardado(false)
+                    }} className="tetrix-btn-restart">
                       Jugar de Nuevo
                     </button>
                   </div>

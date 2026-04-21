@@ -22,6 +22,7 @@ function Header() {
             <li><a href="#menu">Menú</a></li>
             <li><a href="#experiencia">Experiencia</a></li>
             <li><a href="#juegos">Juegos</a></li>
+            <li><a href="#tetrix">Tetrix</a></li>
             <li><a href="#reservas">Reservas</a></li>
             <li><a href="#ubicacion">Ubicación</a></li>
             <li><a href="#reservas" className="nav-btn">Reservar Ahora</a></li>
@@ -38,6 +39,7 @@ function Header() {
         <a href="#menu" onClick={() => setMobileOpen(false)}>Menú</a>
         <a href="#experiencia" onClick={() => setMobileOpen(false)}>Experiencia</a>
         <a href="#juegos" onClick={() => setMobileOpen(false)}>Juegos</a>
+        <a href="#tetrix" onClick={() => setMobileOpen(false)}>Tetrix</a>
         <a href="#reservas" onClick={() => setMobileOpen(false)}>Reservas</a>
         <a href="#ubicacion" onClick={() => setMobileOpen(false)}>Ubicación</a>
         <a href="#reservas" className="nav-btn" onClick={() => setMobileOpen(false)}>Reservar Ahora</a>

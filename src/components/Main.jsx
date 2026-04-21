@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from 'react'
 import { productos, reservasJuegos } from '../services/supabase.js'
+import Tetrix from './Tetrix'
 
 const games = [
   {
@@ -510,6 +511,8 @@ function Main() {
           </div>
         </div>
       </section>
+
+      <Tetrix />
 
       <section className="testimonials">
         <div className="container">
